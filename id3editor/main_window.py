@@ -3,7 +3,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QBuffer, QIODevice, QPoint, QSettings, Qt
+from PySide6.QtCore import QBuffer, QEvent, QIODevice, QMimeData, QModelIndex, QObject, QPoint, QSettings, Qt
+from PySide6.QtGui import QKeyEvent
 from PySide6.QtGui import QAction, QCloseEvent, QImage, QKeySequence, QPixmap
 from PySide6.QtWidgets import (QAbstractItemDelegate, QAbstractItemView,QApplication, QComboBox, QFileDialog, QGridLayout, QGroupBox,
                                QHeaderView, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox, QPushButton,
@@ -23,6 +24,8 @@ DEFAULT_COVER_DIR = Path("D:/Musique/Icones")
 IMAGE_FILTER = "Images (*.jpg *.jpeg *.png *.bmp *.gif *.webp);;Tous les fichiers (*)"
 DEFAULT_THUMBNAIL_SIZE = 64
 GLOBAL_PREVIEW_SIZE = 64
+# Format interne du presse-papiers : pochette d'origine, recollée sans réencodage
+COVER_MIME_TYPE = "application/x-id3editor-cover"
 
 
 def load_cover_file(path: Path) -> Cover:
@@ -35,10 +38,52 @@ def load_cover_file(path: Path) -> Cover:
     image = QImage.fromData(data)
     if image.isNull():
         raise ValueError("format d'image non reconnu")
+    return cover_from_image(image)
+
+
+def cover_from_image(image: QImage) -> Cover:
+    """Encode une image : PNG si elle a de la transparence, JPEG sinon (bien plus léger pour une photo)."""
     buffer = QBuffer()
     buffer.open(QIODevice.OpenModeFlag.WriteOnly)
-    image.save(buffer, "PNG")
-    return Cover(bytes(buffer.data().data()), "image/png")
+    if image.hasAlphaChannel():
+        image.save(buffer, "PNG")
+        return Cover(bytes(buffer.data().data()), "image/png")
+    image.save(buffer, "JPEG", 92)
+    return Cover(bytes(buffer.data().data()), "image/jpeg")
+
+
+def copy_cover_to_clipboard(cover: Cover) -> bool:
+    """Copie une pochette : en image pour les autres logiciels, et en données brutes pour un collage sans perte ici."""
+    image = QImage.fromData(cover.data)
+    if image.isNull():
+        return False
+    mime = QMimeData()
+    mime.setImageData(image)
+    mime.setData(COVER_MIME_TYPE, cover.mime.encode() + b"\n" + cover.data)
+    QApplication.clipboard().setMimeData(mime)
+    return True
+
+
+def clipboard_cover() -> Cover | None:
+    """Image du presse-papiers : pochette copiée dans l'application, image copiée (navigateur, logiciel
+    de dessin) ou fichier image copié dans l'explorateur."""
+    mime = QApplication.clipboard().mimeData()
+    if mime is None:
+        return None
+    if mime.hasFormat(COVER_MIME_TYPE):
+        mime_type, _, data = bytes(mime.data(COVER_MIME_TYPE).data()).partition(b"\n")
+        return Cover(data, mime_type.decode())
+    if mime.hasImage():
+        image = QImage(mime.imageData())
+        if not image.isNull():
+            return cover_from_image(image)
+    for url in mime.urls():
+        if url.isLocalFile():
+            try:
+                return load_cover_file(Path(url.toLocalFile()))
+            except (OSError, ValueError):
+                continue
+    return None
 
 
 class MainWindow(QMainWindow):
@@ -171,6 +216,13 @@ class MainWindow(QMainWindow):
             view.setColumnWidth(column_of(key), width)
         header.setSectionResizeMode(COVER_COLUMN, QHeaderView.ResizeMode.Fixed)
 
+        # Ctrl+C copie le texte des cellules sélectionnées, ou l'image si seules des pochettes sont sélectionnées
+        self._copy_action = QAction("Copier", view)
+        self._copy_action.setShortcut(QKeySequence.StandardKey.Copy)
+        self._copy_action.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
+        self._copy_action.triggered.connect(self._copy_selected_cells)
+        view.addAction(self._copy_action)
+
         # Suppr vide les cellules sélectionnées. WidgetShortcut : seulement quand le tableau a le focus,
         # pas pendant l'édition d'une cellule (Suppr y efface alors un caractère).
         self._clear_action = QAction("Effacer le contenu", view)
@@ -179,6 +231,15 @@ class MainWindow(QMainWindow):
         self._clear_action.triggered.connect(self._clear_selected_cells)
         view.addAction(self._clear_action)
 
+        # Ctrl+V colle l'image du presse-papiers comme pochette des lignes sélectionnées
+        self._paste_cover_action = QAction("Coller l'image", view)
+        self._paste_cover_action.setShortcut(QKeySequence.StandardKey.Paste)
+        self._paste_cover_action.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
+        # lambda : triggered transmet un booléen qui serait pris pour le paramètre rows
+        self._paste_cover_action.triggered.connect(lambda: self._paste_cover())
+        view.addAction(self._paste_cover_action)
+
+        view.installEventFilter(self)  # Entrée et Échap, voir eventFilter
         view.doubleClicked.connect(self._on_double_click)
         view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         view.customContextMenuRequested.connect(self._show_context_menu)
@@ -297,6 +358,35 @@ class MainWindow(QMainWindow):
 
     # --- Pochettes par fichier ---
 
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        """Touches du tableau hors édition (pendant l'édition, c'est l'éditeur qui les reçoit) :
+        Entrée édite la cellule sélectionnée ou change sa pochette, Échap vide la sélection."""
+        if (watched is self._view and isinstance(event, QKeyEvent)
+                and event.type() == QEvent.Type.KeyPress
+                # Entrée validant une saisie remonte de l'éditeur au tableau : ne pas rouvrir l'édition
+                and self._view.state() != QAbstractItemView.State.EditingState
+                # Seule la touche, sans Ctrl/Maj/Alt (KeypadModifier : Entrée du pavé numérique)
+                and not event.modifiers() & ~Qt.KeyboardModifier.KeypadModifier):
+            if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                self._activate_selected_cell()
+                return True
+            if event.key() == Qt.Key.Key_Escape:
+                self._view.clearSelection()
+                return True
+        return super().eventFilter(watched, event)
+
+    def _activate_selected_cell(self) -> None:
+        """Entrée : sans effet si plusieurs cellules (ou aucune) sont sélectionnées."""
+        indexes = self._view.selectionModel().selectedIndexes()
+        if len(indexes) != 1:
+            return
+        index = indexes[0]
+        if index.column() == COVER_COLUMN:
+            self._change_cover([index.row()])
+        elif index.flags() & Qt.ItemFlag.ItemIsEditable:
+            self._view.setCurrentIndex(index)
+            self._view.edit(index)
+
     def _on_double_click(self, index) -> None:
         if index.column() == COVER_COLUMN:
             self._change_cover([index.row()])
@@ -311,22 +401,70 @@ class MainWindow(QMainWindow):
         count = f" ({len(rows)} fichiers)" if len(rows) > 1 else ""
 
         menu = QMenu(self)
+        menu.addAction(self._copy_action)
         menu.addAction(self._clear_action)
         menu.addSeparator()
         menu.addAction(f"Changer l'image{count}…", lambda: self._change_cover(rows))
+        # Raccourci affiché en texte (après \t) : un vrai raccourci ferait doublon avec celui du tableau
+        shortcut = self._paste_cover_action.shortcut().toString(QKeySequence.SequenceFormat.NativeText)
+        paste = menu.addAction(f"Coller l'image{count}\t{shortcut}", lambda: self._paste_cover(rows))
+        paste.setEnabled(clipboard_cover() is not None)
         if self._global_cover is not None:
             menu.addAction(f"Appliquer l'image globale{count}",
                            lambda: self._model.set_cover(rows, self._global_cover))
         menu.addAction(f"Supprimer l'image{count}", lambda: self._model.set_cover(rows, None))
         menu.exec(self._view.viewport().mapToGlobal(position))
+        menu.deleteLater()
 
-    def _clear_selected_cells(self) -> None:
+    def _selected_indexes(self) -> list[QModelIndex]:
+        """Cellules sélectionnées, ou à défaut la cellule courante."""
         indexes = self._view.selectionModel().selectedIndexes()
         if not indexes and self._view.currentIndex().isValid():
             indexes = [self._view.currentIndex()]
+        return indexes
+
+    def _copy_selected_cells(self) -> None:
+        indexes = self._selected_indexes()
+        if not indexes:
+            return
+        if all(index.column() == COVER_COLUMN for index in indexes):
+            # Pochette : celle de la cellule courante si elle est sélectionnée, sinon la première
+            current = self._view.currentIndex()
+            index = current if current in indexes else min(indexes, key=lambda i: i.row())
+            cover = self._model.tracks[index.row()].cover
+            if cover is not None and copy_cover_to_clipboard(cover):
+                self.statusBar().showMessage("Image copiée", 5000)
+            else:
+                self.statusBar().showMessage("Ce fichier n'a pas de pochette", 5000)
+            return
+        # Texte : une ligne par fichier, cellules séparées par des tabulations (collable dans un tableur)
+        rows: dict[int, list[QModelIndex]] = {}
+        for index in indexes:
+            if index.column() != COVER_COLUMN:
+                rows.setdefault(index.row(), []).append(index)
+        QApplication.clipboard().setText("\n".join(
+            "\t".join(str(self._model.data(index) or "") for index in sorted(cells, key=lambda i: i.column()))
+            for _, cells in sorted(rows.items())))
+        count = sum(len(cells) for cells in rows.values())
+        self.statusBar().showMessage(f"{count} cellule(s) copiée(s)", 5000)
+
+    def _clear_selected_cells(self) -> None:
+        indexes = self._selected_indexes()
         cleared = self._model.clear(indexes)
         if cleared:
             self.statusBar().showMessage(f"{cleared} cellule(s) effacée(s)", 5000)
+
+    def _paste_cover(self, rows: list[int] | None = None) -> None:
+        if rows is None:  # raccourci clavier : lignes de la sélection
+            rows = sorted({index.row() for index in self._selected_indexes()})
+        if not rows:
+            return
+        cover = clipboard_cover()
+        if cover is None:
+            self.statusBar().showMessage("Le presse-papiers ne contient pas d'image", 5000)
+            return
+        self._model.set_cover(rows, cover)
+        self.statusBar().showMessage(f"Image collée sur {len(rows)} fichier(s)", 5000)
 
     def _change_cover(self, rows: list[int]) -> None:
         cover = self._ask_cover()
