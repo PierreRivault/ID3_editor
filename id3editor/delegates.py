@@ -9,6 +9,8 @@ from .table_model import COVER_ROLE
 
 _Index = QModelIndex | QPersistentModelIndex
 
+COVER_MARGIN = 6  # espace entre la pochette et le bord de la cellule, où apparaît la sélection
+
 
 class CoverDelegate(QStyledItemDelegate):
     """Dessine la pochette à la taille de la cellule, en gardant ses proportions."""
@@ -17,10 +19,13 @@ class CoverDelegate(QStyledItemDelegate):
         opt = QStyleOptionViewItem(option)
         self.initStyleOption(opt, index)
         style = opt.widget.style() if opt.widget else QApplication.style()
-        # Fond de la cellule (sélection, couleur alternée)
-        style.drawPrimitive(QStyle.PrimitiveElement.PE_PanelItemViewItem, opt, painter, opt.widget)
+        # Fond de la cellule (sélection, couleur alternée), dessiné comme une cellule texte vide :
+        # avec le style Windows 11, PE_PanelItemViewItem seul ne dessine pas le fond de sélection
+        opt.text = ""
+        style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, opt.widget)
 
-        rect: QRect = opt.rect.adjusted(2, 2, -2, -2)
+        # Marge : la sélection reste visible tout autour de l'image
+        rect: QRect = opt.rect.adjusted(COVER_MARGIN, COVER_MARGIN, -COVER_MARGIN, -COVER_MARGIN)
         if rect.isEmpty():
             return
         pixmap = index.data(COVER_ROLE)

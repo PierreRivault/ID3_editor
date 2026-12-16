@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QAbstractItemDelegate, QAbstractItemView, QApplic
                                QSlider, QStyle, QTableView, QVBoxLayout, QWidget)
 
 from .cover_search_dialog import CoverSearchDialog
-from .delegates import CoverDelegate, GenreDelegate
+from .delegates import COVER_MARGIN, CoverDelegate, GenreDelegate
 from .images import cover_from_image, load_cover_file
 from .table_model import COVER_COLUMN, TrackTableModel, column_of
 from .tracks import Cover, read_folder, save_track
@@ -488,8 +488,9 @@ class MainWindow(QMainWindow):
         if self._thumbnail_slider.value() != size:
             self._thumbnail_slider.setValue(size)  # rappelle cette méthode via valueChanged
             return
-        self._view.verticalHeader().setDefaultSectionSize(size + 4)
-        self._view.setColumnWidth(COVER_COLUMN, size + 8)
+        # La pochette garde la taille choisie, la marge s'ajoute autour (voir COVER_MARGIN)
+        self._view.verticalHeader().setDefaultSectionSize(size + 2 * COVER_MARGIN)
+        self._view.setColumnWidth(COVER_COLUMN, size + 2 * COVER_MARGIN + 4)
         self._settings.setValue("thumbnail_size", size)
 
     def _commit_current_edit(self) -> None:
