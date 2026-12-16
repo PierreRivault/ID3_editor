@@ -3,7 +3,7 @@ import re
 import glob
 
 from mutagen.easyid3 import EasyID3
-from mutagen.id3 import ID3, APIC
+from mutagen.id3 import ID3, APIC # pyright: ignore[reportPrivateImportUsage]
 from tkinter import Tk
 from tkinter import filedialog
 

@@ -1,7 +1,7 @@
 import io
 
 import mutagen
-import Commands
+import Commands as Commands
 import glob
 import os
 from io import BytesIO
@@ -10,7 +10,7 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 from PIL import ImageTk, Image
 
-from mutagen.id3 import ID3, APIC
+from mutagen.id3 import ID3, APIC # pyright: ignore[reportPrivateImportUsage]
 
 
 def init_window(window):
@@ -146,7 +146,7 @@ def create_table(window):
     mp3_files = list_mp3_files(window.folder_var)
 
     if not mp3_files:
-        tk.messagebox.showinfo("No mp3 file found", "No mp3 file was found in the provided directory")
+        messagebox.showinfo("No mp3 file found", "No mp3 file was found in the provided directory")
         return
 
     window.row_count = 0
@@ -167,14 +167,15 @@ def create_table(window):
         table_row['image_container'].grid(row=index + 1, column=len(window.columns_table))
         table_row['image_container'].grid_propagate(False)
         audio = ID3(file)
-        if audio.get("APIC:"):
-            raw_album = audio.get("APIC:").data
+        apic = audio.get("APIC:")
+        if apic:
+            raw_album = apic.data
             window.original_image_table[index] = Image.open(BytesIO(raw_album))
             album = (window.original_image_table[index].resize(
                 (window.table_values[0]['Image'].winfo_width(),
                  int(window.original_image_table[index].height * window.table_values[0]['Image'].winfo_width() /
                      window.original_image_table[index].width)),
-                Image.BILINEAR))
+                Image.Resampling.BILINEAR))
             window.image_table[index] = ImageTk.PhotoImage(album)
             table_row['image'] = tk.Label(table_row['image_container'], image=window.image_table[index])
             table_row['image'].pack()
@@ -206,7 +207,7 @@ def open_folder(window):
         create_table(window)
 
 
-def image_to_byte_array(image: Image) -> bytes:
+def image_to_byte_array(image: Image.Image) -> bytes:
     # BytesIO is a file-like buffer stored in memory
     imgbytearr = io.BytesIO()
     # image.save expects a file-like as an argument
@@ -217,7 +218,7 @@ def image_to_byte_array(image: Image) -> bytes:
 
 
 def save_metadata(window):
-    msg_box = tk.messagebox.askyesno('Sauvegarder les modifications',
+    msg_box = messagebox.askyesno('Sauvegarder les modifications',
                                      'Êtes-vous sûr de vouloir sauvegarder vos modifications ?', icon='warning')
     if msg_box:
         for track_number in range(window.row_count):
@@ -248,7 +249,7 @@ def save_metadata(window):
                         window.table_values[track_number + 1]['Filename'].delete("1.0", tk.END)
                         window.table_values[track_number + 1]['Filename'].insert(tk.END, title.strip() + '.mp3')
                         window.table_values[track_number + 1]['Filename'].config(state=tk.DISABLED)
-            except mutagen.MutagenError:
-                tk.messagebox.showerror('File not found', 'File ' + filename + ' not found')
+            except mutagen.MutagenError: # pyright: ignore[reportPrivateImportUsage]
+                messagebox.showerror('File not found', 'File ' + filename + ' not found')
 
     return

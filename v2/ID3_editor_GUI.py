@@ -1,5 +1,5 @@
 from RootApplication import RootApplication
-import Actions
+import Actions as Actions
 
 
 # Initiate root window

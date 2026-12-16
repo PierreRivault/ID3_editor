@@ -18,8 +18,8 @@ class RootApplication:
         self.middle_frame = None
         self.bottom_frame = None
         # Canvas of the second frame
-        self.canvas = None
-        self.frame_id = None
+        self.canvas: tk.Canvas
+        self.frame_id: int
         # Frame inside the canvas
         self.canvas_frame = None
         # Scrollbar for the canvas frame
@@ -63,7 +63,7 @@ class RootApplication:
                     thumbnail = (self.original_image_table[i].resize((self.table_values[0]['Image'].winfo_width(),
                                  int(self.original_image_table[i].height * self.table_values[0][
                                      'Image'].winfo_width() / self.original_image_table[i].width)),
-                                 Image.BILINEAR))
+                                 Image.Resampling.BILINEAR))
                     self.image_table[i] = ImageTk.PhotoImage(thumbnail)
                     # Remove old image from the GUI
                     for children in self.table_values[i + 1]['image_container'].winfo_children():
