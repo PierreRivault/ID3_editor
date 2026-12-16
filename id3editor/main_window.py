@@ -3,15 +3,17 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QBuffer, QEvent, QIODevice, QMimeData, QModelIndex, QObject, QPoint, QSettings, Qt
+from PySide6.QtCore import QEvent, QMimeData, QModelIndex, QObject, QPoint, QSettings, Qt
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtGui import QAction, QCloseEvent, QImage, QKeySequence, QPixmap
-from PySide6.QtWidgets import (QAbstractItemDelegate, QAbstractItemView,QApplication, QComboBox, QFileDialog, QGridLayout, QGroupBox,
+from PySide6.QtWidgets import (QAbstractItemDelegate, QAbstractItemView, QApplication, QComboBox, QDialog,QFileDialog, QGridLayout, QGroupBox,
                                QHeaderView, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox, QPushButton,
                                QSlider, QStyle, QTableView, QVBoxLayout, QWidget)
 
+from .cover_search_dialog import CoverSearchDialog
 from .delegates import CoverDelegate, GenreDelegate
-from .table_model import COVER_COLUMN, FILENAME_COLUMN, TrackTableModel, column_of
+from .images import cover_from_image, load_cover_file
+from .table_model import COVER_COLUMN, TrackTableModel, column_of
 from .tracks import Cover, read_folder, save_track
 
 APP_TITLE = "MP3 Editor"
@@ -26,30 +28,6 @@ DEFAULT_THUMBNAIL_SIZE = 64
 GLOBAL_PREVIEW_SIZE = 64
 # Format interne du presse-papiers : pochette d'origine, recollée sans réencodage
 COVER_MIME_TYPE = "application/x-id3editor-cover"
-
-
-def load_cover_file(path: Path) -> Cover:
-    """Lit une image. JPEG et PNG sont gardés tels quels, les autres formats convertis en PNG."""
-    data = path.read_bytes()
-    if data.startswith(b"\xff\xd8\xff"):
-        return Cover(data, "image/jpeg")
-    if data.startswith(b"\x89PNG\r\n\x1a\n"):
-        return Cover(data, "image/png")
-    image = QImage.fromData(data)
-    if image.isNull():
-        raise ValueError("format d'image non reconnu")
-    return cover_from_image(image)
-
-
-def cover_from_image(image: QImage) -> Cover:
-    """Encode une image : PNG si elle a de la transparence, JPEG sinon (bien plus léger pour une photo)."""
-    buffer = QBuffer()
-    buffer.open(QIODevice.OpenModeFlag.WriteOnly)
-    if image.hasAlphaChannel():
-        image.save(buffer, "PNG")
-        return Cover(bytes(buffer.data().data()), "image/png")
-    image.save(buffer, "JPEG", 92)
-    return Cover(bytes(buffer.data().data()), "image/jpeg")
 
 
 def copy_cover_to_clipboard(cover: Cover) -> bool:
@@ -166,6 +144,7 @@ class MainWindow(QMainWindow):
                 combo.addItems(GENRES)
                 field: QLineEdit | QComboBox = combo
                 line_edit = combo.lineEdit()
+                assert line_edit is not None  # toujours présent sur une liste modifiable
             else:
                 field = line_edit = QLineEdit()
             grid.addWidget(field, 1, column)
@@ -405,6 +384,7 @@ class MainWindow(QMainWindow):
         menu.addAction(self._clear_action)
         menu.addSeparator()
         menu.addAction(f"Changer l'image{count}…", lambda: self._change_cover(rows))
+        menu.addAction(f"Rechercher une pochette en ligne{count}…", lambda: self._search_cover_online(rows))
         # Raccourci affiché en texte (après \t) : un vrai raccourci ferait doublon avec celui du tableau
         shortcut = self._paste_cover_action.shortcut().toString(QKeySequence.SequenceFormat.NativeText)
         paste = menu.addAction(f"Coller l'image{count}\t{shortcut}", lambda: self._paste_cover(rows))
@@ -465,6 +445,23 @@ class MainWindow(QMainWindow):
             return
         self._model.set_cover(rows, cover)
         self.statusBar().showMessage(f"Image collée sur {len(rows)} fichier(s)", 5000)
+
+    def _search_cover_online(self, rows: list[int]) -> None:
+        tags = self._model.tracks[rows[0]].tags
+        album = tags["album"].strip()
+        # Recherche par défaut : album et interprète (ou compositeur), à défaut le titre
+        artist = tags["artist"].strip() or tags["composer"].strip()
+        query = " ".join(part for part in (album or tags["title"].strip(), artist) if part)
+        others = [row for row, track in enumerate(self._model.tracks)
+                  if album and row not in rows and track.tags["album"].strip() == album]
+
+        dialog = CoverSearchDialog(query, album, len(others), self)
+        if dialog.exec() != QDialog.DialogCode.Accepted or dialog.cover is None:
+            return
+        targets = sorted(rows + others) if dialog.apply_to_album else rows
+        self._model.set_cover(targets, dialog.cover)
+        self.statusBar().showMessage(
+            f"Pochette ({dialog.description}) appliquée à {len(targets)} fichier(s)", 8000)
 
     def _change_cover(self, rows: list[int]) -> None:
         cover = self._ask_cover()
