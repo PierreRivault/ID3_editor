@@ -11,9 +11,9 @@ from PySide6.QtWidgets import (QAbstractItemDelegate, QAbstractItemView, QApplic
                                QSlider, QStyle, QTableView, QVBoxLayout, QWidget)
 
 from .cover_search_dialog import CoverSearchDialog
-from .delegates import COVER_MARGIN, CoverDelegate, GenreDelegate
+from .delegates import COVER_MARGIN, CoverDelegate, GenreDelegate, TextDelegate
 from .images import cover_from_image, load_cover_file
-from .table_model import COVER_COLUMN, TrackTableModel, column_of
+from .table_model import COVER_COLUMN, FILENAME_COLUMN, TrackTableModel, column_of
 from .tracks import Cover, read_folder, save_track
 
 APP_TITLE = "MP3 Editor"
@@ -173,6 +173,7 @@ class MainWindow(QMainWindow):
     def _build_table(self) -> QTableView:
         view = QTableView()
         view.setModel(self._model)
+        view.setItemDelegate(TextDelegate(view))
         view.setItemDelegateForColumn(COVER_COLUMN, CoverDelegate(view))
         view.setItemDelegateForColumn(column_of("genre"), GenreDelegate(GENRES, view))
         view.setAlternatingRowColors(True)
@@ -369,6 +370,10 @@ class MainWindow(QMainWindow):
     def _on_double_click(self, index) -> None:
         if index.column() == COVER_COLUMN:
             self._change_cover([index.row()])
+        elif index.column() == FILENAME_COLUMN:
+            name = self._model.tracks[index.row()].filename
+            QApplication.clipboard().setText(name)
+            self.statusBar().showMessage(f"Nom copié : {name}", 5000)
 
     def _show_context_menu(self, position: QPoint) -> None:
         clicked = self._view.indexAt(position)

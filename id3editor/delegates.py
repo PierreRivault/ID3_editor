@@ -1,9 +1,10 @@
 """Délégués du tableau : affichage des pochettes et édition du genre."""
 from __future__ import annotations
 
-from PySide6.QtCore import QAbstractItemModel, QModelIndex, QPersistentModelIndex, QRect, Qt
-from PySide6.QtGui import QPainter, QPalette
-from PySide6.QtWidgets import QApplication, QComboBox, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QWidget
+from PySide6.QtCore import QAbstractItemModel, QEvent, QModelIndex, QObject, QPersistentModelIndex, QRect, Qt
+from PySide6.QtGui import QKeyEvent, QPainter, QPalette
+from PySide6.QtWidgets import (QApplication, QComboBox, QLineEdit, QStyle, QStyledItemDelegate,
+                               QStyleOptionViewItem, QWidget)
 
 from .table_model import COVER_ROLE
 
@@ -46,7 +47,46 @@ class CoverDelegate(QStyledItemDelegate):
         painter.drawPixmap(x, y, scaled)
 
 
-class GenreDelegate(QStyledItemDelegate):
+class _SelectionArrowFilter(QObject):
+    """Flèches gauche/droite façon Windows : avec du texte sélectionné, ← place le curseur
+    au début de la sélection et → à sa fin (Qt, lui, part de la position du curseur)."""
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.KeyPress:
+            # Une liste déroulante éditable garde le focus et transmet les touches à son champ texte
+            line_edit = watched.lineEdit() if isinstance(watched, QComboBox) else watched
+            if isinstance(line_edit, QLineEdit) and line_edit.hasSelectedText():
+                assert isinstance(event, QKeyEvent)
+                modifiers = event.modifiers() & ~Qt.KeyboardModifier.KeypadModifier
+                if (modifiers == Qt.KeyboardModifier.NoModifier
+                        and event.key() in (Qt.Key.Key_Left, Qt.Key.Key_Right)):
+                    start = line_edit.selectionStart()
+                    end = start + len(line_edit.selectedText())
+                    line_edit.deselect()
+                    line_edit.setCursorPosition(start if event.key() == Qt.Key.Key_Left else end)
+                    return True
+        return super().eventFilter(watched, event)
+
+
+class TextDelegate(QStyledItemDelegate):
+    """Éditeur texte par défaut, avec le comportement Windows des flèches sur une sélection."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self._arrow_filter = _SelectionArrowFilter(self)
+
+    def install_arrow_filter(self, editor: QWidget | None) -> None:
+        if editor is not None:
+            editor.installEventFilter(self._arrow_filter)
+
+    def createEditor(self, parent: QWidget, option: QStyleOptionViewItem, index: _Index) -> QWidget:
+        editor = super().createEditor(parent, option, index)
+        if isinstance(editor, QLineEdit):
+            self.install_arrow_filter(editor)
+        return editor
+
+
+class GenreDelegate(TextDelegate):
     """Éditeur du genre : liste de genres proposés, saisie libre possible."""
 
     def __init__(self, genres: list[str], parent=None) -> None:
@@ -58,6 +98,8 @@ class GenreDelegate(QStyledItemDelegate):
         combo.setEditable(True)
         combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
         combo.addItems(self._genres)
+        self.install_arrow_filter(combo)
+        self.install_arrow_filter(combo.lineEdit())
         return combo
 
     def setEditorData(self, editor: QWidget, index: _Index) -> None:
